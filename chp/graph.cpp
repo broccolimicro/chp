@@ -102,20 +102,20 @@ ostream &operator<<(ostream &os, const transition &t) {
 	return os;
 }
 
-variable::variable() {
+Symbol::Symbol() {
 	region = 0;
 	isInput = false;
 	isOutput = false;
 }
 
-variable::variable(string name, int region) {
+Symbol::Symbol(string name, int region) {
 	this->name = name;
 	this->region = region;
 	this->isInput = false;
 	this->isOutput = false;
 }
 
-variable::~variable() {}
+Symbol::~Symbol() {}
 
 graph::graph() {}
 
@@ -156,7 +156,7 @@ int graph::netIndex(string name, bool define) {
 	// name, create a new net and connect it to the other vars with the
 	// same name
 	if (define or not remote.empty()) {
-		int uid = create(variable(name, region));
+		int uid = create(Symbol(name, region));
 		for (int i = 0; i < (int)remote.size(); i++) {
 			connect_remote(uid, remote[i]);
 		}
@@ -226,7 +226,7 @@ arithmetic::State graph::U() const {
  * @return The index of the newly created net
  */
 //TODO(steven.kneiser): int -> size_t that needs the super/petri::graph to also be updated
-int graph::create(variable n) {
+int graph::create(Symbol n) {
 	int uid = (int)vars.size();
 	vars.push_back(n);
 	vars.back().remote.push_back(uid);
@@ -1592,7 +1592,7 @@ VarIdx graph::getEnumeratedVar(VarIdx varIdx, VarDSAIdx num, string delimiter) {
 	if (enumeratedVarIdx == -1) {
 		enumeratedVarIdx = this->vars.size();
 
-		chp::variable enumeratedVar(enumeratedName);
+		chp::Symbol enumeratedVar(enumeratedName);
 		this->create(enumeratedVar);
 		//TODO: consider multiple isochronic regions (e.g. populating .remote's)
 	}

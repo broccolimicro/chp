@@ -3,6 +3,7 @@
 #include <common/standard.h>
 #include <common/net.h>
 #include <arithmetic/action.h>
+#include <arithmetic/type.h>
 #include <petri/graph.h>
 
 #include "analysis.h"
@@ -105,13 +106,13 @@ struct transition : petri::transition {
 
 ostream &operator<<(ostream &os, const transition &t);
 
-struct variable {
-	variable();
-	variable(string name, int region=0);
-	~variable();
+struct Symbol : arithmetic::InstanceTemplate {
+	Symbol();
+	Symbol(string name, int region=0);
+	~Symbol();
 
-	string name;
 	int region;
+
 	bool isInput;
 	bool isOutput;
 
@@ -164,7 +165,10 @@ struct graph : petri::graph<chp::place, chp::transition, chp::state> {
 	~graph();
 
 	string name;
-	vector<variable> vars;
+	vector<arithmetic::InstanceTemplate> params;
+	vector<Symbol> vars;
+	vector<int> ports;
+
 	vector<useDefChain> useDefs;  //TODO(steven.kneiser): slowly migrating here, from useDefChains map
 	//TODO(steven.kneiser): even if we COUILD get away with vector<VarIdx> above ^^^, SHOULD we? I think UseDefIdx is much more appropriate ...unless they're always shared state ...in which case why SHOULDN'T variable just have  a pointer to useDefChain? Because analysis should be owned by the graph?
 
@@ -194,7 +198,7 @@ struct graph : petri::graph<chp::place, chp::transition, chp::state> {
 	arithmetic::State U() const;
 
 	using super::create;
-	int create(variable n = variable());
+	int create(Symbol n = Symbol());
 
 	void connect_remote(int from, int to);
 	vector<vector<int> > remote_groups();
