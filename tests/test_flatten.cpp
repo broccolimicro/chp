@@ -40,6 +40,7 @@ void testBranchFlatten(const string &source, const string &target, bool debug=fa
 
 		expectEq(target, parse_cog::export_cog(result.transitions[i], sourceGraph).to_string(""));
 	}
+	complete();
 }
 
 TEST(BranchFlatten, Buffer) {

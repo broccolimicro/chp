@@ -31,6 +31,7 @@ void testFuncSynthesisFromCog(const flow::Func &expected, bool debug=false) {
 	}
 
 	expectEq(real, expected);
+	complete();
 }
 
 /*

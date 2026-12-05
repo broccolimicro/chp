@@ -9,6 +9,7 @@
 #include <arithmetic/algorithm.h>
 #include <chp/graph.h>
 #include <chp/synthesize.h>
+#include <common/text.h>
 #include <common/mapping.h>
 #include <flow/func.h>
 
@@ -36,7 +37,7 @@ void setPurpose(flow::Net &net, flow::Net::Purpose purpose) {
 }
 
 // Crawl sub-expression for vars that represent Channel names, then categorize them for context.func
-void synthesizeChannelsInExpression(arithmetic::Expression &e, size_t condition_idx, SynthesisContext &context) {
+void synthesizeChannelsInExpression(SynthesisContext &context, arithmetic::Expression &e, int conditionIdx = -1) {
 	//auto operand_is_var = [](const arithmetic::Operand& op) -> bool { return op.isVar(); };
 	//auto operand_to_net = [&g](const arithmetic::Operand& op) -> std::string { return context.g.netAt(op.index); };
 
@@ -54,12 +55,14 @@ void synthesizeChannelsInExpression(arithmetic::Expression &e, size_t condition_
 
 			string channel_name = context.g.vars[channel_idx].name;
 			setPurpose(context.func.nets[channel_idx], flow::Net::IN);
-			context.func.conds[condition_idx].ack(Operand::varOf(channel_idx));
+			if (conditionIdx >= 0) {
+				context.func.conds[conditionIdx].ack(Operand::varOf(channel_idx));
+			}
 
 			operation.operands.erase(operation.operands.begin());
 			operation.func = arithmetic::Operation::IDENTITY;
 			e.setExpr(operation);
-			if (context.debug) { cout << "* cond #" << condition_idx << " ack'd " << channel_name << endl; }
+			if (context.debug) { cout << "* cond #" << conditionIdx << " ack'd " << channel_name << endl; }
 		} else if (func_name == "probe") {
 			if (context.debug) { cout << "<><> PROBE op <><> " << operation << endl; }
 			size_t channel_idx = lvalueBase(e, operation.operands[1]);
@@ -94,10 +97,12 @@ void synthesizeChannelsInExpression(arithmetic::Expression &e, size_t condition_
 			//const arithmetic::Operation &send_operation = *e.getExpr(operation.operands[2].index);
 			arithmetic::Expression send_expr = arithmetic::subExpr(e, send_operand);
 
-			context.func.conds[condition_idx].req(Operand::varOf(channel_idx), send_expr);
+			if (conditionIdx >= 0) {
+				context.func.conds[conditionIdx].req(Operand::varOf(channel_idx), send_expr);
+			}
 
 			if (context.debug) {
-				cout << "* cond #" << condition_idx << " req'd " << channel_name << endl
+				cout << "* cond #" << conditionIdx << " req'd " << channel_name << endl
 					<< "w/ expr: " << send_expr << endl;
 			}
 
@@ -112,16 +117,17 @@ void synthesizeChannelsInExpression(arithmetic::Expression &e, size_t condition_
 }
 
 
-size_t synthesizeConditionFromTransitions(
-		arithmetic::Expression predicate,
-		const std::set<size_t> &transitions,
-		SynthesisContext &context) {
-
+size_t synthesizeConditionFromTransitions(SynthesisContext &context, const std::vector<size_t> &transitions) {
 	if (transitions.empty()) { return -1; } // No transitions to process
+
+	arithmetic::Expression predicate = Expression::vdd();
+	for (size_t transition_idx : transitions) {
+		predicate = predicate & context.g.transitions[transition_idx].guard;
+	}
 
 	// Properly synthesize condition predicate before assigning it to the condition
 	size_t condition_idx = context.func.pushCond(Expression::undef());
-	synthesizeChannelsInExpression(predicate, condition_idx, context);
+	synthesizeChannelsInExpression(context, predicate, condition_idx);
 
 	predicate.minimize();
 	context.func.conds[condition_idx].valid = predicate;
@@ -139,7 +145,7 @@ size_t synthesizeConditionFromTransitions(
 		for (const arithmetic::Parallel &term : action.terms) {
 			for (const arithmetic::Action &action : term.actions) {
 				arithmetic::Expression expr(action.rvalue);
-				synthesizeChannelsInExpression(expr, condition_idx, context);
+				synthesizeChannelsInExpression(context, expr, condition_idx);
 
 				// Are we assigning to a local variable?
 				if (action.lvalue.isUndef()) { continue; }
@@ -226,8 +232,6 @@ bool isInstance(arithmetic::Expression expr, flow::Instance &inst) {
 	return false;
 }
 
-
-
 flow::Func synthesizeFuncFromCHP(const graph &g, bool debug) {
 	flow::Func func(g.name);
 
@@ -241,72 +245,31 @@ flow::Func synthesizeFuncFromCHP(const graph &g, bool debug) {
 		context.func.pushNet(var.name, flow::Type(flow::Type::FIXED, width));
 	}
 
+	petri::Adjacency adj = g.adjacency();
+	petri::CompositionAnalysis comp(adj);
+	
 	// Confirm chp::graph has been normalized to flattened form & identify split-place dominator
-	petri::iterator dominator;
+	for (petri::iterator i(place::type, 0); i.index < (int)g.places.size(); i.index++) {
+		if (not g.is_valid(i)) continue;
 
-	for (size_t place_idx = 0; place_idx < g.places.size(); place_idx++) {
-		if (not g.places.is_valid(place_idx)) continue;
+		vector<petri::iterator> in = g.next(i);
+		vector<petri::iterator> out = g.prev(i);
 
-		petri::iterator place_it(place::type, place_idx);
-
-		vector<petri::iterator> in_transitions(g.super::next(place_it));
-		vector<petri::iterator> out_transitions(g.super::prev(place_it));
-		size_t in_count = in_transitions.size();
-		size_t out_count = out_transitions.size();
-
-		// Is graph ready, in flat form?
-		if (in_count != out_count) {
-			string msg = "ERROR: split-place with unequal ins & outs detected [" \
-										+ std::to_string(place_idx) + "] => (" + std::to_string(in_count) + ", " + std::to_string(out_count) \
-										+ "). chp::graph isn't ready for FlowSynthesis, because it's not `flat`. chp::graph::flatten() _should_ get it ready.";
-			cerr << msg << endl;
-			//throw std::runtime_error(msg);
+		if (in.size() != out.size()) {
+			error("", "graph not flat enough for synthesis to flow", __FILE__, __LINE__);
 		}
 
-		if (out_count > 1) {
-			if (dominator != -1) {
-				string msg = "ERROR: multiple split-places detected. chp::graph isn't ready for FlowSynthesis, because it's not `flat`. chp::graph::flatten() _should_ get it ready.";
-				cerr << msg << endl;
-				throw std::runtime_error(msg);
-			}
-
-			dominator = place_it; // Found our dominator!
+		if (out.size() > 1) {
 			break;
 		}
 	}
 
-	// Capture split-less/branch-less groups too
-	if (dominator == -1) {
-		//string msg = "ERROR: Dominator not found. chp::graph isn't ready for FlowSynthesis, because it's not `flat`. chp::graph::flatten() _should_ get it ready.";
-		//cerr << msg << endl;
-		//throw std::runtime_error(msg);
+	std::vector<petri::Condition> conds = comp.elaborateConditions(adj);
 
-		std::set<size_t> all_transition_idxs;
-		for (size_t i = 0; i < g.transitions.size(); i++) {
-			if (g.transitions.is_valid(i)) {
-				all_transition_idxs.insert(i);
-			}
-		}
-
-		//TODO: Can there be a non-always predicate in a guard-less default branch?
-		synthesizeConditionFromTransitions(Expression::boolOf(true), all_transition_idxs, context);
-
-	} else {
-		// Crawl each branch in flattened chp::graph
-		for (const petri::iterator &branch_head : g.super::next(dominator)) {
-			std::set<size_t> branch_transition_idxs = get_branch_transitions(g, dominator, branch_head, context);
-
-			// Identify condition's predicate/condition, if there is one
-			arithmetic::Expression guard = g.transitions[branch_head.index].guard;
-
-			//guard = guard.isValid() ? Expression::boolOf(true) : guard;
-			synthesizeConditionFromTransitions(guard, branch_transition_idxs, context);
-
-			//std::list<size_t> branch_transition_idxs;
-			////auto iterator_to_transition = [&g](const petri::iterator &it) { return g.transitions[it.index]; };
-			//std::transform(branch_transitions.begin(), branch_transitions.end(), branch_transition_idxs.begin(),
-			//		[](const petri::iterator &it) { return it.index; });
-		}
+	//TODO: Can there be a non-always predicate in a guard-less default branch?
+	for (const auto &cond : conds) {
+		cout << "synthesizing " << ::to_string(cond.transitions) << endl;
+		synthesizeConditionFromTransitions(context, cond.transitions);
 	}
 
 	// look for process instantiations
