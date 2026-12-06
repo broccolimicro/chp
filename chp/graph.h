@@ -108,6 +108,7 @@ ostream &operator<<(ostream &os, const transition &t);
 
 struct Symbol : arithmetic::InstanceTemplate {
 	Symbol();
+	Symbol(arithmetic::InstanceTemplate name, int region=0);
 	Symbol(string name, int region=0);
 	~Symbol();
 

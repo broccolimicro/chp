@@ -108,6 +108,12 @@ Symbol::Symbol() {
 	isOutput = false;
 }
 
+Symbol::Symbol(arithmetic::InstanceTemplate name, int region) : arithmetic::InstanceTemplate(name) {
+	this->region = region;
+	this->isInput = false;
+	this->isOutput = false;
+}
+
 Symbol::Symbol(string name, int region) {
 	this->name = name;
 	this->region = region;
