@@ -99,7 +99,7 @@ chp::graph importCHPFromCogString(std::string name, std::string source, bool deb
 		
 		// Blame parser or interpreter?
 		if (debug) { cout << syntax.to_string() << endl; }
-		chp::import_chp(g, syntax, &tokens, true);
+		chp::import_chp(g, syntax, &tokens);
 	}
 	g.name = name;
 	if (debug) {
